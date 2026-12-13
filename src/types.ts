@@ -5,6 +5,10 @@ export type PublicZone = 'PCB' | 'CYM';
 export type GeographicZone = 'PENINSULA' | 'CANARIAS' | 'BALEARES' | 'CEUTA' | 'MELILLA';
 export type Zone = PublicZone | GeographicZone;
 export type ExposeMode = 'switches' | 'sensors' | 'both';
+export type BandMode = 'absolute' | 'relative';
+export type BandRules =
+  | { mode: 'absolute'; cheapThresholdEurKwh: number; expensiveThresholdEurKwh: number }
+  | { mode: 'relative'; cheapHoursPerDay: number; expensiveHoursPerDay: number };
 export type PriceSource = 'esios-public' | 'esios-token' | 'mock';
 export type PriceProxyType = 'light';
 export type AccessoryKind =
@@ -19,8 +23,11 @@ export type AccessoryKind =
 export interface PVPCCostPlatformConfig extends PlatformConfig {
   zone?: Zone;
   updateIntervalMinutes?: number;
+  bandMode?: BandMode;
   cheapThresholdEurKwh?: number;
   expensiveThresholdEurKwh?: number;
+  cheapHoursPerDay?: number;
+  expensiveHoursPerDay?: number;
   exposeMode?: ExposeMode;
   esiosApiToken?: string;
 }
@@ -29,8 +36,7 @@ export interface ResolvedConfig {
   name: string;
   zone: Zone;
   updateIntervalMinutes: number;
-  cheapThresholdEurKwh: number;
-  expensiveThresholdEurKwh: number;
+  bandRules: BandRules;
   exposeMode: ExposeMode;
   esiosApiToken?: string;
   mockDataFile?: string;
