@@ -274,6 +274,29 @@ Avoid this pattern for appliances that run a fixed cycle, such as a dishwasher o
 - `npm run pack:podman`
 - `npm run pack:dryrun`
 
+## Publishing to npm
+
+Requires Node.js 22+ on the host (`node -v`). On the Debian dev machine it comes from the NodeSource `node_22.x` apt repository, so `apt upgrade` keeps it current.
+
+One-time login (stores a token in `~/.npmrc`, outside the repo):
+
+```bash
+npm login
+npm whoami
+```
+
+Release:
+
+```bash
+git switch main && git pull
+npm ci
+npm version patch   # or minor / major: bumps package.json, commits and tags
+npm publish         # prepublishOnly runs lint, build, test, smoke and a pack dry run first
+git push --follow-tags
+```
+
+If the account has 2FA for writes, `npm publish` asks for a one-time code (or pass `--otp <code>`). To check everything without uploading, run `npm publish --dry-run`.
+
 ## Error Handling
 
 - Retries failed requests up to 3 times with backoff.

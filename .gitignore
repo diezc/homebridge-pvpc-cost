@@ -4,3 +4,4 @@ coverage/
 *.tsbuildinfo
 homebridge-data/
 artifacts/*.tgz
+.npmrc
