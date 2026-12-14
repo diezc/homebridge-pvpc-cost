@@ -21,6 +21,18 @@
   ],
   "sideEffects": false,
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/diezc/homebridge-pvpc-cost.git"
+  },
+  "bugs": {
+    "url": "https://github.com/diezc/homebridge-pvpc-cost/issues"
+  },
+  "homepage": "https://github.com/diezc/homebridge-pvpc-cost#readme",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "packageManager": "npm@10.9.8",
   "keywords": [
     "homebridge-plugin",
