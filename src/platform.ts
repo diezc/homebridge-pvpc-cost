@@ -10,7 +10,10 @@ import type {
 } from 'homebridge';
 
 import {
+  DEFAULT_BAND_MODE,
+  DEFAULT_CHEAP_HOURS_PER_DAY,
   DEFAULT_CHEAP_THRESHOLD_EUR_KWH,
+  DEFAULT_EXPENSIVE_HOURS_PER_DAY,
   DEFAULT_EXPENSIVE_THRESHOLD_EUR_KWH,
   DEFAULT_EXPOSE_MODE,
   DEFAULT_UPDATE_INTERVAL_MINUTES,
@@ -26,6 +29,8 @@ import { getTomorrowRefreshDelayMs, getUtcHourKey } from './time.js';
 import type {
   AccessoryKind,
   Band,
+  BandMode,
+  BandRules,
   DerivedState,
   ExposeMode,
   FetchPricesResult,
@@ -78,6 +83,7 @@ export class PVPCCostPlatform implements DynamicPlatformPlugin {
     );
 
     this.log.info(`Initializing ${this.resolvedConfig.name} for zone ${this.resolvedConfig.zone}`);
+    this.log.info(`Price bands: ${describeBandRules(this.resolvedConfig.bandRules)}`);
     if (this.client.isMockMode()) {
       void this.logMockMode();
     }
@@ -312,8 +318,7 @@ export class PVPCCostPlatform implements DynamicPlatformPlugin {
     this.derivedState = computeDerivedState(
       this.hourlyPrices,
       new Date(),
-      this.resolvedConfig.cheapThresholdEurKwh,
-      this.resolvedConfig.expensiveThresholdEurKwh,
+      this.resolvedConfig.bandRules,
       this.resolvedConfig.updateIntervalMinutes,
       this.lastSuccessfulFetchAt,
     );
@@ -422,10 +427,7 @@ export class PVPCCostPlatform implements DynamicPlatformPlugin {
 
 function resolveConfig(config: PVPCCostPlatformConfig): ResolvedConfig {
   const updateIntervalMinutes = clampInteger(config.updateIntervalMinutes, DEFAULT_UPDATE_INTERVAL_MINUTES, 5, 180);
-  const [cheapThresholdEurKwh, expensiveThresholdEurKwh] = [
-    config.cheapThresholdEurKwh ?? DEFAULT_CHEAP_THRESHOLD_EUR_KWH,
-    config.expensiveThresholdEurKwh ?? DEFAULT_EXPENSIVE_THRESHOLD_EUR_KWH,
-  ].sort((left, right) => left - right);
+  const bandRules = resolveBandRules(config);
   const name = typeof config.name === 'string' && config.name.trim().length > 0 ? config.name.trim() : 'PVPC Cost';
   const zone = normalizeZone(config.zone);
   const exposeMode = normalizeExposeMode(config.exposeMode);
@@ -436,13 +438,40 @@ function resolveConfig(config: PVPCCostPlatformConfig): ResolvedConfig {
     name,
     zone,
     updateIntervalMinutes,
-    cheapThresholdEurKwh,
-    expensiveThresholdEurKwh,
+    bandRules,
     exposeMode,
     esiosApiToken: token,
     mockDataFile,
     priceProxyType: 'light',
   };
+}
+
+function resolveBandRules(config: PVPCCostPlatformConfig): BandRules {
+  if (normalizeBandMode(config.bandMode) === 'relative') {
+    return {
+      mode: 'relative',
+      cheapHoursPerDay: clampInteger(config.cheapHoursPerDay, DEFAULT_CHEAP_HOURS_PER_DAY, 0, 24),
+      expensiveHoursPerDay: clampInteger(config.expensiveHoursPerDay, DEFAULT_EXPENSIVE_HOURS_PER_DAY, 0, 24),
+    };
+  }
+
+  const [cheapThresholdEurKwh, expensiveThresholdEurKwh] = [
+    config.cheapThresholdEurKwh ?? DEFAULT_CHEAP_THRESHOLD_EUR_KWH,
+    config.expensiveThresholdEurKwh ?? DEFAULT_EXPENSIVE_THRESHOLD_EUR_KWH,
+  ].sort((left, right) => left - right);
+  return { mode: 'absolute', cheapThresholdEurKwh, expensiveThresholdEurKwh };
+}
+
+function normalizeBandMode(bandMode: string | undefined): BandMode {
+  return bandMode === 'relative' || bandMode === 'absolute' ? bandMode : DEFAULT_BAND_MODE;
+}
+
+function describeBandRules(rules: BandRules): string {
+  if (rules.mode === 'relative') {
+    return `relative, cheapest ${rules.cheapHoursPerDay}h and most expensive ${rules.expensiveHoursPerDay}h of each day`;
+  }
+
+  return `absolute, cheap <= ${rules.cheapThresholdEurKwh} EUR/kWh, expensive >= ${rules.expensiveThresholdEurKwh} EUR/kWh`;
 }
 
 function normalizeToken(token: string | undefined): string | undefined {

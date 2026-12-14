@@ -124,6 +124,27 @@ In your real stack, keep your current volumes, ports, labels, and networks, and 
 }
 ```
 
+## Price Bands
+
+Every hour is classified as `cheap`, `normal` or `expensive`. Two modes are available through `bandMode`:
+
+- `absolute` (default): compares each price with `cheapThresholdEurKwh` and `expensiveThresholdEurKwh`.
+- `relative`: ranks every hour against the other hours of the same day (`Europe/Madrid`). The `cheapHoursPerDay` cheapest hours are `cheap` and the `expensiveHoursPerDay` most expensive hours are `expensive`, whatever the price level. Both default to `6` and accept `0`-`24`. Hours tied with the last price in a band share that band, and `cheap` wins if the two bands overlap. The EUR/kWh thresholds are ignored in this mode.
+
+Fixed thresholds stop working when the whole market moves: in a winter week every hour can sit above `0.15 EUR/kWh`, so `Cheap Now` never closes and `Expensive Now` stays closed almost all day. Relative mode keeps a few cheap and expensive hours every day.
+
+```json
+{
+  "platform": "PVPCCost",
+  "name": "PVPC Cost",
+  "bandMode": "relative",
+  "cheapHoursPerDay": 6,
+  "expensiveHoursPerDay": 6
+}
+```
+
+Tomorrow's hours are only ranked once tomorrow's prices are published (after `20:30`), so `nextCheapStart` looks at today's ranking until then.
+
 ## Zone Options
 
 - `PCB`: public Peninsula/Balearic/Canary tariff feed.
@@ -241,6 +262,8 @@ The boolean accessories use a contact sensor because Apple Home exposes contact 
 
 - Trigger: `PVPC Expensive Now` changes to closed.
 - Action: turn off a smart plug.
+
+Avoid this pattern for appliances that run a fixed cycle, such as a dishwasher or washing machine: cutting the plug when the band changes stops the cycle halfway. Let the price decide when they start, not when they stop.
 
 ## Scripts
 
