@@ -10,7 +10,6 @@ export type BandRules =
   | { mode: 'absolute'; cheapThresholdEurKwh: number; expensiveThresholdEurKwh: number }
   | { mode: 'relative'; cheapHoursPerDay: number; expensiveHoursPerDay: number };
 export type PriceSource = 'esios-public' | 'esios-token' | 'mock';
-export type PriceProxyType = 'light';
 export type AccessoryKind =
   | 'current-price'
   | 'cheap-now'
@@ -40,7 +39,6 @@ export interface ResolvedConfig {
   exposeMode: ExposeMode;
   esiosApiToken?: string;
   mockDataFile?: string;
-  priceProxyType: PriceProxyType;
 }
 
 export interface PriceCache {

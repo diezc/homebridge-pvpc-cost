@@ -7,6 +7,7 @@ Homebridge dynamic platform plugin that exposes Spain PVPC electricity pricing t
 - Fetches official PVPC hourly prices from ESIOS/REE.
 - Uses the Homebridge dynamic platform model.
 - Caches the last valid price set locally and keeps running through API failures.
+- Moves to each hour's price as soon as the hour starts.
 - Refreshes at startup, every configured interval, and again after `20:30` in `Europe/Madrid` to capture tomorrow's prices.
 - Computes:
   - `currentPrice`
@@ -19,7 +20,9 @@ Homebridge dynamic platform plugin that exposes Spain PVPC electricity pricing t
 
 ## Installation
 
-Install into an existing Homebridge instance:
+In the Homebridge UI, open **Plugins**, search for `homebridge-pvpc-cost` and install it. This also works with the official `homebridge/homebridge` Docker image, where the plugin is kept in the `/homebridge` volume.
+
+For a Homebridge installed globally with npm and run without the UI:
 
 ```bash
 npm install -g homebridge-pvpc-cost
@@ -27,84 +30,21 @@ npm install -g homebridge-pvpc-cost
 
 Then add the platform to Homebridge.
 
-## Remote Container Deployment
+### Installing an unpublished build in a remote container
 
-Your production Homebridge is running remotely as a Portainer stack, so the recommended flow is:
-
-1. Package the plugin on this development machine.
-2. Either install it temporarily into the running Homebridge container, or build a permanent custom Homebridge image on the production server.
-3. Update the Homebridge config and restart or redeploy.
-
-### 1. Build the plugin package locally with Podman
-
-```bash
-./scripts/podman-pack.sh
-```
-
-This creates:
-
-```bash
-artifacts/homebridge-pvpc-cost.tgz
-```
-
-Equivalent npm script:
+To try local changes in a remote Homebridge container before publishing them, build the package with Podman:
 
 ```bash
 npm run pack:podman
 ```
 
-### 2A. Temporary install into a running remote Homebridge container
-
-Good for immediate testing. This install is lost if Portainer recreates the container.
+This creates `artifacts/homebridge-pvpc-cost.tgz`. Then install it:
 
 ```bash
 ./scripts/install-remote-homebridge.sh <user@server> <homebridge-container-name> [docker|podman]
 ```
 
-Example:
-
-```bash
-./scripts/install-remote-homebridge.sh admin@homebox homebridge docker
-```
-
-What it does:
-
-- copies `artifacts/homebridge-pvpc-cost.tgz` to the server
-- copies the package into the running Homebridge container
-- runs `npm install -g` inside that container
-- restarts the container
-
-### 2B. Permanent deployment for a Portainer stack
-
-Build a custom Homebridge image on the production server, then point your Portainer stack to that image.
-
-Build the remote image:
-
-```bash
-./scripts/build-remote-homebridge-image.sh <user@server> <image-tag> [docker|podman] [remote-workdir]
-```
-
-Example:
-
-```bash
-./scripts/build-remote-homebridge-image.sh admin@homebox local/homebridge-pvpc-cost:0.1.0 docker
-```
-
-This uploads:
-
-- `artifacts/homebridge-pvpc-cost.tgz`
-- `deploy/portainer/Dockerfile.homebridge-pvpc-cost`
-
-and runs a remote image build.
-
-Then update your Portainer stack so your existing Homebridge service uses the custom image tag.
-
-Template files:
-
-- `deploy/portainer/Dockerfile.homebridge-pvpc-cost`
-- `deploy/portainer/stack.example.yml`
-
-In your real stack, keep your current volumes, ports, labels, and networks, and only replace the Homebridge service image with your custom image.
+The script copies the package to the server and into the container's `/homebridge` volume, installs it there and restarts the container. The install survives recreating the container. To go back to the published version, install it from the Homebridge UI.
 
 ## Homebridge Config Example
 
@@ -172,32 +112,6 @@ export ESIOS_API_TOKEN="your-token"
 
 Config value wins if both are set.
 
-## Docker
-
-This repository includes a Docker image that runs Homebridge with the plugin installed.
-
-If you already have a production Homebridge stack, the remote deployment scripts above are usually a better fit than running a second Homebridge container from this repo directly.
-
-### docker-compose example
-
-```yaml
-services:
-  homebridge-pvpc-cost:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    restart: unless-stopped
-    environment:
-      TZ: Europe/Madrid
-      ESIOS_API_TOKEN: ${ESIOS_API_TOKEN:-}
-    ports:
-      - "8581:8581"
-    volumes:
-      - ./homebridge-data:/homebridge
-```
-
-After the container starts, configure the platform in the Homebridge UI or `config.json` stored in the mounted `/homebridge` volume.
-
 ## Mock Data Mode
 
 For deterministic testing or offline development, set `PVPC_MOCK_DATA_FILE` to a JSON file containing UTC hourly keys and normalized `EUR/kWh` values.
@@ -247,7 +161,7 @@ The light sensor mapping is a workaround so the Home app can display a numeric v
 - `Cheap Now`: closed means the current hour is cheap.
 - `Expensive Now`: closed means the current hour is expensive.
 - `Data Stale`: closed means the cached data is stale or the current hour is missing.
-- `Cheap`, `Normal`, `Expensive` switches mirror the active price band and ignore manual writes.
+- `Cheap`, `Normal`, `Expensive` switches mirror the active price band; manual changes are reverted right away.
 
 The boolean accessories use a contact sensor because Apple Home exposes contact changes as automation triggers more reliably than arbitrary stateful metadata.
 
@@ -311,5 +225,3 @@ If the account has 2FA for writes, `npm publish` asks for a one-time code (or pa
 - Tomorrow prices are fetched after `20:30` Madrid time when available from ESIOS.
 - Internally, hourly prices are stored using UTC hour keys so DST transition days keep all official hours without collisions.
 - The package includes `exports`, `types`, a `LICENSE`, dry-run pack validation, and a Homebridge startup smoke test for better publish readiness.
-- `scripts/install-remote-homebridge.sh` is for temporary remote installs into a running Homebridge container.
-- `scripts/build-remote-homebridge-image.sh` plus `deploy/portainer/Dockerfile.homebridge-pvpc-cost` is the recommended permanent path for a Portainer-managed stack.
