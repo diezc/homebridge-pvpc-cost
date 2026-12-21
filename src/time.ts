@@ -59,10 +59,6 @@ export function getMadridHourKeyFromUtcHourKey(utcHourKey: string): string {
   return getMadridHourKey(new Date(utcHourKey));
 }
 
-export function makeHourKey(dateKey: string, hour: number): string {
-  return `${dateKey}T${String(hour).padStart(2, '0')}:00`;
-}
-
 export function parsePublicDate(dateValue: string): string {
   const [day, month, year] = dateValue.split('/');
   return `${year}-${month}-${day}`;
@@ -108,6 +104,11 @@ export function getTomorrowRefreshDelayMs(now: Date): number {
   });
 
   return Math.max(targetUtc.getTime() - now.getTime(), 1000);
+}
+
+/** Delay until one second into the next hour; the margin keeps an early timer from landing in the old hour. */
+export function getNextHourDelayMs(now: Date): number {
+  return Date.parse(getUtcHourKey(now)) + 3600000 + 1000 - now.getTime();
 }
 
 export function getRelativeMadridDateKey(now: Date, daysFromNow: number): string {

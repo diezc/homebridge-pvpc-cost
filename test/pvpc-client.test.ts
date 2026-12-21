@@ -6,17 +6,18 @@ import path from 'node:path';
 
 import { PVPCClient, mergeHourlyPrices, parsePublicPvpc, parseTokenPvpc } from '../src/pvpc-client.js';
 
+/** Hour labels as ESIOS publishes them: 23-hour days skip `02-03` and 25-hour days end with `24-25`. */
+function publicHourLabel(index: number, length: number): string {
+  const hour = length === 23 && index >= 2 ? index + 1 : index;
+  return `${String(hour).padStart(2, '0')}-${String(hour + 1).padStart(2, '0')}`;
+}
+
 /** Builds a full day of public PVPC rows (24 by default), with per-hour price overrides. */
 function publicDay(dia: string, prices: Record<number, string> = {}, length = 24) {
   return {
     PVPC: Array.from({ length }, (_, index) => {
       const price = prices[index] ?? '100,00';
-      return {
-        Dia: dia,
-        Hora: `${String(index % 24).padStart(2, '0')}-${String((index + 1) % 24).padStart(2, '0')}`,
-        PCB: price,
-        CYM: price,
-      };
+      return { Dia: dia, Hora: publicHourLabel(index, length), PCB: price, CYM: price };
     }),
   };
 }
@@ -52,6 +53,15 @@ test('parsePublicPvpc keeps unique hours across DST fallback day', () => {
   assert.equal(new Set(Object.keys(result)).size, 25);
   assert.equal(result['2025-10-25T22:00:00.000Z'], 0.1);
   assert.equal(result['2025-10-26T22:00:00.000Z'], 0.1);
+});
+
+test('parsePublicPvpc maps the hours after the DST spring gap', () => {
+  const result = parsePublicPvpc(publicDay('29/03/2026', { 1: '50,00', 2: '60,00' }, 23), 'PCB');
+
+  assert.equal(Object.keys(result).length, 23);
+  assert.equal(result['2026-03-29T00:00:00.000Z'], 0.05); // 01-02 in Madrid
+  assert.equal(result['2026-03-29T01:00:00.000Z'], 0.06); // 03-04 in Madrid
+  assert.equal(result['2026-03-29T21:00:00.000Z'], 0.1);
 });
 
 test('parsePublicPvpc rejects invalid numeric values', () => {

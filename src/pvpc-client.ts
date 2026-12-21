@@ -348,10 +348,11 @@ function parseEuropeanNumber(value: string): number {
   return parsed;
 }
 
+/** Validates an ESIOS hour label. The extra hour of the autumn DST day is labelled `24-25`. */
 function parsePublicHour(value: string): number {
   const match = /^(\d{2})-\d{2}$/.exec(value);
   const hour = match === null ? Number.NaN : Number(match[1]);
-  if (!Number.isInteger(hour) || hour < 0 || hour > 23) {
+  if (!Number.isInteger(hour) || hour < 0 || hour > 24) {
     throw new Error(`Unexpected public PVPC hour value ${value}`);
   }
 

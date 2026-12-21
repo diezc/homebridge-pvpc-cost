@@ -1,4 +1,3 @@
-import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 
 import type {
@@ -25,7 +24,7 @@ import {
 } from './settings.js';
 import { computeDerivedState } from './pvpc-state.js';
 import { mergeHourlyPrices, PVPCClient } from './pvpc-client.js';
-import { getTomorrowRefreshDelayMs, getUtcHourKey } from './time.js';
+import { getNextHourDelayMs, getTomorrowRefreshDelayMs, getUtcHourKey } from './time.js';
 import type {
   AccessoryKind,
   Band,
@@ -38,6 +37,9 @@ import type {
   ResolvedConfig,
   Zone,
 } from './types.js';
+
+/** Long enough for HAP to finish storing a written value before it is overwritten with the real state. */
+const SWITCH_RESET_DELAY_MS = 100;
 
 interface AccessoryContext {
   kind: AccessoryKind;
@@ -54,13 +56,17 @@ export class PVPCCostPlatform implements DynamicPlatformPlugin {
 
   private refreshTimer?: NodeJS.Timeout;
   private tomorrowRefreshTimer?: NodeJS.Timeout;
+  private hourTimer?: NodeJS.Timeout;
+  private isShutDown = false;
   private hourlyPrices: Record<string, number> = {};
   private derivedState?: DerivedState;
+  private derivedStateHourKey?: string;
   private lastSuccessfulFetchAt?: Date;
   private lastSourceLabel = 'unknown';
   private staleWarningLogged = false;
   private fetchErrorLogged = false;
   private tomorrowErrorLogged = false;
+  private cacheErrorLogged = false;
   private lastStateSummary?: string;
   private refreshInFlight?: Promise<void>;
   private refreshRerunReason?: string;
@@ -96,6 +102,7 @@ export class PVPCCostPlatform implements DynamicPlatformPlugin {
     this.api.on('didFinishLaunching', () => {
       void this.initialize();
     });
+    this.api.on('shutdown', () => this.stopTimers());
   }
 
   configureAccessory(accessory: PlatformAccessory<AccessoryContext>): void {
@@ -103,8 +110,6 @@ export class PVPCCostPlatform implements DynamicPlatformPlugin {
   }
 
   private async initialize(): Promise<void> {
-    await mkdir(this.cacheDirectory, { recursive: true });
-
     const cached = await this.client.loadCache();
     if (cached !== null) {
       this.hourlyPrices = cached.hourlyPrices;
@@ -115,8 +120,12 @@ export class PVPCCostPlatform implements DynamicPlatformPlugin {
 
     this.syncAccessories();
     this.updateCharacteristics();
+    this.scheduleHourUpdate();
 
     await this.refreshData('startup');
+    if (this.isShutDown) {
+      return;
+    }
 
     this.refreshTimer = setInterval(() => {
       void this.refreshData('interval');
@@ -126,8 +135,28 @@ export class PVPCCostPlatform implements DynamicPlatformPlugin {
   }
 
   private async logMockMode(): Promise<void> {
-    const mockPath = await this.client.getMockDataFilePath();
+    // An unreadable file is reported by the refresh itself, so fall back to the configured path here.
+    const mockPath = await this.client.getMockDataFilePath().catch(() => undefined);
     this.log.warn(`Using mock PVPC data from ${mockPath ?? this.resolvedConfig.mockDataFile}`);
+  }
+
+  private stopTimers(): void {
+    this.isShutDown = true;
+    clearInterval(this.refreshTimer);
+    clearTimeout(this.tomorrowRefreshTimer);
+    clearTimeout(this.hourTimer);
+  }
+
+  /** Moves accessories to the new hour's price as soon as it starts, independently of the polling interval. */
+  private scheduleHourUpdate(): void {
+    if (this.isShutDown) {
+      return;
+    }
+
+    this.hourTimer = setTimeout(() => {
+      this.updateCharacteristics();
+      this.scheduleHourUpdate();
+    }, getNextHourDelayMs(new Date()));
   }
 
   private scheduleTomorrowRefresh(): void {
@@ -168,8 +197,8 @@ export class PVPCCostPlatform implements DynamicPlatformPlugin {
     try {
       const result = await this.client.fetchLatest(new Date());
       this.applyFetchResult(result, reason);
-      await this.client.saveCache({ ...result, hourlyPrices: this.hourlyPrices });
       this.fetchErrorLogged = false;
+      await this.saveCache(result);
     } catch (error) {
       if (!this.fetchErrorLogged) {
         const message = error instanceof Error ? error.message : 'Unknown refresh error';
@@ -177,6 +206,20 @@ export class PVPCCostPlatform implements DynamicPlatformPlugin {
         this.fetchErrorLogged = true;
       }
       this.updateCharacteristics();
+    }
+  }
+
+  /** The cache only speeds up restarts, so failing to write it must not count as a failed refresh. */
+  private async saveCache(result: FetchPricesResult): Promise<void> {
+    try {
+      await this.client.saveCache({ ...result, hourlyPrices: this.hourlyPrices });
+      this.cacheErrorLogged = false;
+    } catch (error) {
+      if (!this.cacheErrorLogged) {
+        const message = error instanceof Error ? error.message : 'Unknown cache error';
+        this.log.warn(`Could not save the PVPC cache; continuing without it: ${message}`);
+        this.cacheErrorLogged = true;
+      }
     }
   }
 
@@ -280,23 +323,33 @@ export class PVPCCostPlatform implements DynamicPlatformPlugin {
           maxValue: 100000,
           description: `${name} (c€/kWh via lux)`,
         })
-        .onGet(() => this.getCurrentPriceLuxValue());
+        .onGet(() => {
+          this.updateIfHourChanged();
+          return this.getCurrentPriceLuxValue();
+        });
       return;
     }
 
     if (kind === 'cheap-now' || kind === 'expensive-now' || kind === 'data-stale') {
       service.getCharacteristic(this.Characteristic.ContactSensorState)
         .setProps({ description: name })
-        .onGet(() => this.getContactState(kind));
+        .onGet(() => {
+          this.updateIfHourChanged();
+          return this.getContactState(kind);
+        });
       return;
     }
 
     service.getCharacteristic(this.Characteristic.On)
       .setProps({ description: name })
-      .onGet(() => this.getBandSwitchState(kind))
+      .onGet(() => {
+        this.updateIfHourChanged();
+        return this.getBandSwitchState(kind);
+      })
       .onSet(() => {
         this.log.debug(`Ignoring write to status switch ${name}`);
-        this.updateCharacteristics();
+        // HAP stores the written value after this handler returns, so restore the real state afterwards.
+        setTimeout(() => this.updateCharacteristics(), SWITCH_RESET_DELAY_MS);
       });
   }
 
@@ -314,10 +367,19 @@ export class PVPCCostPlatform implements DynamicPlatformPlugin {
     return accessory.addService(serviceType, name, kind);
   }
 
+  /** Covers reads that arrive before the hour timer, such as right after the host wakes from sleep. */
+  private updateIfHourChanged(): void {
+    if (this.derivedStateHourKey !== getUtcHourKey(new Date())) {
+      this.updateCharacteristics();
+    }
+  }
+
   private updateCharacteristics(): void {
+    const now = new Date();
+    this.derivedStateHourKey = getUtcHourKey(now);
     this.derivedState = computeDerivedState(
       this.hourlyPrices,
-      new Date(),
+      now,
       this.resolvedConfig.bandRules,
       this.resolvedConfig.updateIntervalMinutes,
       this.lastSuccessfulFetchAt,
@@ -442,7 +504,6 @@ function resolveConfig(config: PVPCCostPlatformConfig): ResolvedConfig {
     exposeMode,
     esiosApiToken: token,
     mockDataFile,
-    priceProxyType: 'light',
   };
 }
 
